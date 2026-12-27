@@ -105,6 +105,14 @@ describe.skipIf(!built)("MCP server end to end", () => {
     }
   });
 
+  it("does not mark replace_symbol idempotent because INSERT mode duplicates on retry", async () => {
+    const tools = (await client.listTools()).tools;
+    const replaceSymbol = tools.find((t) => t.name === "replace_symbol");
+    expect(replaceSymbol).toBeDefined();
+    expect(replaceSymbol?.annotations?.idempotentHint).not.toBe(true);
+    expect(replaceSymbol?.annotations?.destructiveHint).toBe(true);
+  });
+
   it("index_repo reports what it indexed", async () => {
     const out = await call("index_repo");
     expect(out).toMatch(/Indexed \d+ files/);
