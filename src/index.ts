@@ -2085,7 +2085,7 @@ tool(
       '[{ "tool": "find_definition", "args": { "name": "login" } }, ...]. Cannot nest batch inside itself.',
     inputSchema: {
       calls: z
-        .array(z.object({ tool: z.string(), args: z.record(z.any()).optional() }))
+        .array(z.object({ tool: z.string(), args: z.record(z.string(), z.unknown()).optional() }))
         .min(1)
         .max(20),
     },
@@ -2112,7 +2112,7 @@ tool(
           const issue = parsed.error.issues.map((x) => `${x.path.join(".") || "args"}: ${x.message}`).join("; ");
           throw new Error(`invalid arguments: ${issue}`);
         }
-        const args = parsed.data;
+        const args = parsed.data as Record<string, unknown>;
         const repeat = await checkRepeat(ROOT, c.tool, args);
         const rawBody = repeat.notice ?? (await handlers[c.tool](args));
         if (!repeat.notice) repeat.remember?.(rawBody);
