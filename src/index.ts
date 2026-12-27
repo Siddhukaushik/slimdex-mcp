@@ -217,7 +217,8 @@ const server = new McpServer(
 // schema chars every turn to say nothing. Disclosure where it changes a
 // decision, silence where it doesn't.
 const SIDE_EFFECT_TOOLS: Record<string, { destructive?: boolean; idempotent?: boolean }> = {
-  replace_symbol: { destructive: true, idempotent: true }, // overwrites a body in place
+  // replacement is repeat-safe, but INSERT mode adds another copy on retry.
+  replace_symbol: { destructive: true },
   memory_delete: { destructive: true, idempotent: true },  // removes a saved fact
   install_hook: { destructive: true },                     // edits the client's settings.json
   memory_save: {},                                         // appends a fact
