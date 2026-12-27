@@ -324,11 +324,19 @@ async function loadConfig(root: string): Promise<SlimdexConfig> {
   return { ignoreDirs, ignorePaths, suffixes, extensions, exclude, maxFileBytes, present, warnings, summary };
 }
 
-async function walk(root: string, dir: string, acc: string[], cfg: SlimdexConfig, skippedLinks?: string[]): Promise<void> {
+async function walk(
+  root: string,
+  dir: string,
+  acc: string[],
+  cfg: SlimdexConfig,
+  skippedLinks: string[],
+  incompletePaths: string[]
+): Promise<void> {
   let entries: import("node:fs").Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });
   } catch {
+    incompletePaths.push(toPosix(path.relative(root, dir)) || ".");
     return;
   }
   for (const e of entries) {
@@ -349,7 +357,7 @@ async function walk(root: string, dir: string, acc: string[], cfg: SlimdexConfig
       // swallow a sibling "src/generated".
       const relDir = toPosix(path.relative(root, full));
       if (cfg.ignorePaths.some((p) => underPrefix(relDir, p))) continue;
-      await walk(root, full, acc, cfg, skippedLinks);
+      await walk(root, full, acc, cfg, skippedLinks, incompletePaths);
     } else if (e.isFile()) {
       if (!cfg.extensions.has(path.extname(e.name).toLowerCase()) && !hasIndexedSuffix(e.name, cfg.suffixes)) continue;
       const rel = toPosix(path.relative(root, full));
@@ -367,6 +375,7 @@ export interface IndexResult {
   totalFiles: number;
   skipped: number; // over maxFileBytes
   skippedLinks: string[]; // symlinks the walk did not follow (kept inside root)
+  incompletePaths: string[]; // directories or files that could not be read during the scan
   generated: number; // build output detected by content, not by name
   // Files that were already indexed and whose CONTENT moved — an edit, as
   // opposed to a new file or a touched mtime. This is the only handle slimdex
@@ -392,7 +401,11 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
   const cfg = await loadConfig(root);
   const files: string[] = [];
   const skippedLinks: string[] = [];
-  await walk(root, root, files, cfg, skippedLinks);
+  const incompletePaths: string[] = [];
+  await walk(root, root, files, cfg, skippedLinks, incompletePaths);
+  if (incompletePaths.includes(".")) {
+    throw new Error("Cannot read the repository root during indexing. The previous index was preserved.");
+  }
 
   const present = new Set<string>();
   const parser = getParser();
@@ -409,6 +422,7 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
     try {
       stat = await fs.stat(full);
     } catch {
+      incompletePaths.push(rel);
       continue;
     }
     if (stat.size > cfg.maxFileBytes) {
@@ -418,7 +432,7 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
     }
 
     const existing = index.files[rel];
-    if (existing && existing.mtimeMs === stat.mtimeMs) {
+    if (existing && existing.mtimeMs === stat.mtimeMs && existing.ctimeMs === stat.ctimeMs && existing.size === stat.size) {
       reused++;
       continue;
     }
@@ -426,6 +440,7 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
     try {
       source = await fs.readFile(full, "utf8");
     } catch {
+      incompletePaths.push(rel);
       continue;
     }
     if (looksMinified(source) || looksGeneratedDoc(source)) {
@@ -447,6 +462,8 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
     const extracted = parser.extractSymbols(source, 2001, rel);
     const entry: FileEntry = {
       mtimeMs: stat.mtimeMs,
+      ctimeMs: stat.ctimeMs,
+      size: stat.size,
       contentHash,
       lines: source.split(/\r?\n/).length,
       symbols: extracted.slice(0, 2000),
@@ -455,6 +472,16 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
     };
     index.files[rel] = entry;
     parsed++;
+  }
+
+  // A failed subtree scan or file read cannot prove that its old entry should
+  // be deleted. Do this after parsing so a forced refresh also retains entries
+  // discovered to be unreadable during stat/read, not just directory scans.
+  for (const rel of Object.keys(loaded.files)) {
+    if (incompletePaths.some((p) => underPrefix(rel, p))) {
+      present.add(rel);
+      if (!index.files[rel]) index.files[rel] = loaded.files[rel];
+    }
   }
 
   // drop deleted files
@@ -476,6 +503,7 @@ export async function buildOrRefresh(root: string, force = false): Promise<Index
     totalFiles: present.size,
     skipped,
     skippedLinks,
+    incompletePaths,
     generated,
     changedPaths,
     truncated,
