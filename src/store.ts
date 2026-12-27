@@ -18,6 +18,9 @@ import type { SymbolDef, ImportRef } from "./symbols.js";
 
 export interface FileEntry {
   mtimeMs: number;
+  /** Additional change fingerprints. Optional so older indexes reparse once. */
+  ctimeMs?: number;
+  size?: number;
   contentHash: string;
   lines: number;
   symbols: SymbolDef[];

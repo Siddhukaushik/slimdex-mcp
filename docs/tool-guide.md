@@ -55,15 +55,16 @@ changed_files()
 ### `index_repo`
 
 **Technical:** Builds or incrementally refreshes the persistent index
-(symbols + imports) under `.slimdex/index.json`. Uses each file's **mtime**
-— the filesystem's "last modified" timestamp — to skip unchanged files: if the
-stored mtime equals the current one, the cached entry is reused verbatim; only
-changed files are re-parsed. Honors `.slimdex.json` config
+(symbols + imports) under `.slimdex/index.json`. Uses each file's modification
+time, metadata-change time, and size to skip unchanged files. If a directory or
+file cannot be read, old entries for that path are retained and the result names
+the incomplete scan. A failed repository-root scan leaves the previous index
+untouched. Honors `.slimdex.json` config
 (ignoreDirs/extensions/exclude/maxFileBytes).
 
 **Plain words:** Rebuilds the library's card catalog, but only re-catalogs
-books that were edited since last time. Every file on disk carries a hidden
-timestamp saying when it last changed; matching timestamp = nothing to redo.
+books whose filesystem fingerprint changed since last time. If a shelf can't be
+checked, old cards stay in place and the result tells you where the scan missed.
 That's why re-running it is cheap — treat it like hitting "refresh".
 
 ```
@@ -241,9 +242,8 @@ directories are pre-excluded.
 this error message"), not for names — the name tools above are sharper.
 
 ```
-search_code(pattern: "mtimeMs", pathPrefix: "src/indexer.ts")
-→ src/indexer.ts:186:30   if (existing && existing.mtimeMs === stat.mtimeMs) {
-  src/indexer.ts:197:7    mtimeMs: stat.mtimeMs,
+search_code(pattern: "ctimeMs", pathPrefix: "src/indexer.ts")
+→ src/indexer.ts:...   existing.ctimeMs === stat.ctimeMs
 ```
 
 ---

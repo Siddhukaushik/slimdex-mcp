@@ -378,8 +378,8 @@ form, there is no edge to draw; search the type name instead.
 
 ## Performance
 
-Cold index is a full parse; warm is an mtime check per file. Measured on Windows,
-Node 24.
+Cold index is a full parse; warm checks each file's modification time,
+metadata-change time, and size. Measured on Windows, Node 24.
 
 | Repo | Files | Symbols | Cold index | Warm index | Typical query |
 |---|---:|---:|---:|---:|---:|
@@ -434,6 +434,9 @@ gotchas as it learns them — but that's guidance to the model, not a guarantee.
 - `search_code` reports an exact total but stops at an internal scan cap on very
   large result sets, printing `N+ (scan cap reached)` rather than a confident
   wrong number.
+- If a directory or file cannot be read during indexing, Slimdex preserves its
+  previous entries and reports the incomplete paths. A failed root scan keeps
+  the previous index intact.
 - Language support is uneven: JS/TS is the best-covered. C-family and Ruby,
   formerly the thinnest, gained dedicated rules (free functions, `Foo::bar`
   definitions, function-like macros, `attr_*`); the remaining soft spots are

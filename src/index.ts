@@ -43,6 +43,7 @@ import { invalidateFileCache, readFileCached } from "./fscache.js";
 import { journalRecord, formatRecap, recentHints, flushJournalSync } from "./journal.js";
 import { takeSnapshot, newestSnapshotAgeMs } from "./snapshot.js";
 import { isTestFile } from "./testlink.js";
+import { writeSourceFileAtomic } from "./source-write.js";
 import { spliceSymbol, spliceSymbols, insertAtSymbol, type PlannedEdit } from "./edit.js";
 import { composeBrief } from "./brief.js";
 import { rankIntentDetailed } from "./intent.js";
@@ -388,7 +389,7 @@ tool(
   {
     title: "Index / refresh the repository",
     description:
-      "Build or refresh the persistent code index (symbols + imports). Only files whose mtime changed are re-parsed, so " +
+      "Build or refresh the persistent code index (symbols + imports). Files are re-parsed when their mtime, change time, or size moves, so " +
       "re-run it liberally, like `git fetch`, before trusting a search. Honors <root>/.slimdex.json " +
       "(ignoreDirs/extensions/exclude/maxFileBytes) and reports config problems instead of ignoring them.",
     inputSchema: { force: z.boolean().optional().describe("Ignore cache and reparse everything.") },
@@ -430,6 +431,11 @@ tool(
         `${links.slice(0, 5).join(", ")}${links.length > 5 ? `, +${links.length - 5} more` : ""}. ` +
         `Common in pnpm/monorepo layouts: index those packages at their real path, or point SLIMDEX_ROOT at the workspace root.`
       : "";
+    const incomplete = r.incompletePaths ?? [];
+    const incompleteNote = incomplete.length
+      ? `\n⚠ Scan incomplete for ${incomplete.length} path(s). Existing index entries under those paths were preserved: ` +
+        `${incomplete.slice(0, 5).join(", ")}${incomplete.length > 5 ? `, +${incomplete.length - 5} more` : ""}.`
+      : "";
 
     return (
       `Indexed ${r.totalFiles} files under ${ROOT}  (slimdex ${buildStamp()})\n` +
@@ -441,6 +447,7 @@ tool(
       `  config: ${r.config}${warn}\n` +
       `Cache: ${path.join(ROOT, ".slimdex", "index.json")}` +
       linkNote +
+      incompleteNote +
       snapNote
     );
   }
@@ -1223,7 +1230,7 @@ tool(
     // this is what makes "did your body drop a nested definition" answerable.
     const beforeSymbols = index.files[file]?.symbols ?? [];
     const res = spliceSymbol(source, defLine, body);
-    await fs.writeFile(abs, res.text, "utf8");
+    await writeSourceFileAtomic(abs, source, res.text);
     invalidateFileCache(abs);
     // Re-index (mtime changed -> only this file re-parses) so the new span is
     // queryable immediately and the reported line numbers are the real ones.
@@ -1370,7 +1377,7 @@ async function writeInsert(
   } catch (e) {
     return `${file}: ${(e as Error).message} — nothing was written.`;
   }
-  await fs.writeFile(abs, res.text, "utf8");
+  await writeSourceFileAtomic(abs, source, res.text);
   invalidateFileCache(abs);
 
   let indexErr: string | null = null;
@@ -1489,7 +1496,7 @@ async function replaceMany(
   const written: typeof pending = [];
   for (const p of pending) {
     try {
-      await fs.writeFile(p.abs, p.text, "utf8");
+      await writeSourceFileAtomic(p.abs, p.source, p.text);
       invalidateFileCache(p.abs);
       written.push(p);
     } catch (e) {
@@ -1499,7 +1506,7 @@ async function replaceMany(
       const restoreFailed: string[] = [];
       for (const done of written) {
         try {
-          await fs.writeFile(done.abs, done.source, "utf8");
+          await writeSourceFileAtomic(done.abs, done.text, done.source);
           invalidateFileCache(done.abs);
         } catch {
           restoreFailed.push(done.file);
